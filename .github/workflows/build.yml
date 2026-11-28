@@ -21,11 +21,11 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK packages
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1"
+      - name: Prepare Android SDK
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -34,15 +34,36 @@ jobs:
 
       - name: Build release APK
         run: |
+          set -o pipefail
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
-            ./gradlew assembleRelease --stacktrace
+            ./gradlew assembleRelease --stacktrace 2>&1 | tee build.log
           else
-            gradle assembleRelease --stacktrace
+            gradle assembleRelease --stacktrace 2>&1 | tee build.log
           fi
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Collect APK
+        run: |
+          APK=$(find . -path "*/build/outputs/apk/release/*.apk" | head -n 1)
+          test -n "$APK"
+          cp "$APK" FloatingSandbox.apk
+
+      - name: Upload APK (plain .apk, no zip)
+        uses: actions/upload-artifact@v7
         with:
-          name: app-apk
-          path: "**/build/outputs/apk/**/*.apk"
+          path: FloatingSandbox.apk
+          archive: false
+
+      - name: Show log on failure
+        if: failure()
+        run: |
+          {
+            echo "## Build failed - last 200 lines of the log"
+            echo '```'
+            if [ -f build.log ]; then
+              tail -n 200 build.log
+            else
+              echo "Build did not start. Open the failed step above."
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
