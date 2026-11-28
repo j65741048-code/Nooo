@@ -258,6 +258,31 @@ jobs:
           HDR
           fi
 
+      - name: Patch the original code for Android
+        run: |
+          cd src/main/cpp
+
+          # Android's C++ library has no std::exception(const char*) - use std::runtime_error instead
+          if [ -f GameException.h ] && grep -q 'std::exception(' GameException.h; then
+            sed -i -E 's/public[[:space:]]+std::exception/public std::runtime_error/; s/std::exception\(([A-Za-z_]+)\.c_str\(\)\)/std::runtime_error(\1)/' GameException.h
+            sed -i '1i #include <stdexcept>' GameException.h
+          fi
+
+          # std::aligned_alloc only exists on Android 9+, memalign works on every version
+          if [ -f SysSpecifics.h ] && grep -q 'std::aligned_alloc' SysSpecifics.h; then
+            sed -i 's/std::aligned_alloc(/memalign(/' SysSpecifics.h
+            sed -i '1i #include <malloc.h>' SysSpecifics.h
+          fi
+
+          # picojson (a single-file JSON library) is not part of the repo - download it
+          cd ../../..
+          if grep -rqs 'picojson/picojson.h' src/main/cpp && [ ! -f src/main/cpp/picojson/picojson.h ]; then
+            git clone --quiet --depth 1 --branch v1.3.0 https://github.com/kazuho/picojson.git "$RUNNER_TEMP/picojson" \
+              || { echo "::error::Could not download picojson"; exit 1; }
+            mkdir -p src/main/cpp/picojson
+            cp "$RUNNER_TEMP/picojson/picojson.h" src/main/cpp/picojson/
+          fi
+
       - name: Check project files
         run: |
           if [ ! -f src/main/AndroidManifest.xml ] || [ ! -f src/main/cpp/CMakeLists.txt ]; then
@@ -350,6 +375,11 @@ jobs:
         run: |
           if [ -f build.log ]; then
             {
+              echo "## Errors found"
+              echo '```'
+              grep -E "error:|undefined reference|undefined symbol|What went wrong" build.log \
+                | sed 's#/home/runner/work/[^/]*/[^/]*/##g' | awk '!seen[$0]++' | head -n 40
+              echo '```'
               echo "## Build failed - last 200 lines of the log"
               echo '```'
               tail -n 200 build.log
