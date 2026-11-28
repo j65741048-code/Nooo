@@ -98,6 +98,166 @@ jobs:
           CMAKE
           fi
 
+      - name: Fetch missing source files from the original Floating Sandbox project
+        timeout-minutes: 15
+        env:
+          UPSTREAM_URL: https://github.com/GabrieleGiuseppini/Floating-Sandbox.git
+        run: |
+          python3 - << 'PY'
+          import hashlib, os, re, shutil, subprocess, sys
+
+          URL = os.environ.get("UPSTREAM_URL", "https://github.com/GabrieleGiuseppini/Floating-Sandbox.git")
+          ROOT = "src/main/cpp"
+          UP = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "upstream")
+          SUMMARY = os.environ.get("GITHUB_STEP_SUMMARY")
+          CODE_EXT = (".cpp", ".cc", ".c", ".h", ".hpp", ".inl")
+          HDR_EXT = (".h", ".hpp", ".inl")
+          INC_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.M)
+
+
+          def note(text):
+              print(text)
+              if SUMMARY:
+                  with open(SUMMARY, "a") as f:
+                      f.write(text + "\n")
+
+
+          def git(*args):
+              r = subprocess.run(["git", "-C", UP] + list(args), capture_output=True)
+              if r.returncode != 0:
+                  raise RuntimeError("git " + args[0] + " failed: " + r.stderr.decode(errors="ignore")[:300])
+              return r.stdout
+
+
+          def blob_id(data):
+              return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+          def missing_headers():
+              found = {}
+              for dp, dn, fn in os.walk(ROOT):
+                  for f in fn:
+                      if not f.endswith(CODE_EXT):
+                          continue
+                      text = open(os.path.join(dp, f), errors="ignore").read()
+                      for inc in INC_RE.findall(text):
+                          if not inc.endswith(HDR_EXT):
+                              continue
+                          if os.path.exists(os.path.join(dp, inc)) or os.path.exists(os.path.join(ROOT, inc)):
+                              continue
+                          found.setdefault(inc, set()).add(f)
+              return found
+
+
+          def main():
+              if not missing_headers():
+                  return
+              note("## Fetching missing files from the original Floating Sandbox project")
+
+              # Fingerprints of your own code files (as-is and with Windows line endings removed)
+              probes = {}
+              for dp, dn, fn in os.walk(ROOT):
+                  for f in fn:
+                      if f.endswith(CODE_EXT):
+                          data = open(os.path.join(dp, f), "rb").read()
+                          for variant in (data, data.replace(b"\r\n", b"\n")):
+                              probes[blob_id(variant)] = f
+
+              if os.path.exists(UP):
+                  shutil.rmtree(UP)
+              subprocess.run(["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout", URL, UP], check=True)
+
+              # One pass over the history: which commits introduced a file identical to one of yours?
+              log = git("log", "--all", "--no-renames", "--raw", "--no-abbrev", "--format=@@%H").decode(errors="ignore")
+              candidates = []
+              commit = None
+              for line in log.splitlines():
+                  if line.startswith("@@"):
+                      commit = line[2:]
+                  elif line.startswith(":"):
+                      parts = line.split()
+                      if len(parts) >= 5 and parts[3] in probes and commit not in candidates:
+                          candidates.append(commit)
+              if not candidates:
+                  note("None of your code files match any version of the original project, so nothing was fetched.")
+                  return
+
+              # Pick the version of the project that matches the most of your files
+              best, best_count, best_tree = None, 0, ""
+              for c in candidates[:300]:
+                  tree = git("ls-tree", "-r", c).decode(errors="ignore")
+                  ids = set(l.split()[2] for l in tree.splitlines() if l.strip())
+                  count = len(set(probes[h] for h in probes if h in ids))
+                  if count > best_count:
+                      best, best_count, best_tree = c, count, tree
+              paths = [l.split("\t", 1)[1] for l in best_tree.splitlines() if "\t" in l]
+              note("Matched " + str(best_count) + " of your files to original project version " + best[:10] + ".")
+
+              fetched = []
+              for _ in range(6):
+                  progress = False
+                  for inc in sorted(missing_headers()):
+                      cands = [p for p in paths if p == inc or p.endswith("/" + inc)]
+                      if not cands:
+                          cands = [p for p in paths if os.path.basename(p) == os.path.basename(inc)]
+                      cands.sort(key=lambda p: ("test" in p.lower(), len(p)))
+                      for p in cands[:3]:
+                          try:
+                              data = git("show", best + ":" + p)
+                          except Exception:
+                              continue
+                          dest = os.path.join(ROOT, inc)
+                          os.makedirs(os.path.dirname(dest), exist_ok=True)
+                          with open(dest, "wb") as out:
+                              out.write(data)
+                          fetched.append(inc + "  <-  " + p)
+                          progress = True
+                          break
+                  if not progress:
+                      break
+              if fetched:
+                  note("Fetched these files:")
+                  note("```")
+                  note("\n".join(fetched))
+                  note("```")
+              else:
+                  note("The missing files were not found in that version of the original project.")
+
+
+          try:
+              main()
+          except Exception as e:
+              note("Could not fetch files from the original project: " + str(e)[:300])
+          sys.exit(0)
+          PY
+
+      - name: Create a basic GameException.h if it is still missing
+        run: |
+          if [ ! -e src/main/cpp/GameException.h ]; then
+            cat > src/main/cpp/GameException.h << 'HDR'
+          #pragma once
+          #include <exception>
+          #include <string>
+
+          class GameException : public std::exception
+          {
+          public:
+              GameException(std::string const & message)
+                  : mMessage(message)
+              {
+              }
+
+              virtual char const * what() const noexcept override
+              {
+                  return mMessage.c_str();
+              }
+
+          private:
+              std::string mMessage;
+          };
+          HDR
+          fi
+
       - name: Check project files
         run: |
           if [ ! -f src/main/AndroidManifest.xml ] || [ ! -f src/main/cpp/CMakeLists.txt ]; then
