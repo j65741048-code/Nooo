@@ -49,6 +49,10 @@ jobs:
             mkdir -p "$dir"
             mv -n "$f" "$dir/"
           done
+          # The code includes some files as "GameLib/xxx.h", so make that path point at the code folder
+          if [ ! -e src/main/cpp/GameLib ]; then
+            ln -s . src/main/cpp/GameLib
+          fi
 
       - name: Create default AndroidManifest.xml and CMakeLists.txt if missing
         run: |
@@ -139,7 +143,7 @@ jobs:
                           continue
                       missing.setdefault(inc, set()).add(f)
           if missing:
-              lines = ["## Missing header files", "The code includes these files, but they are not in the repo. Upload them to the repo's main folder:", "```"]
+              lines = ["## Missing header files", "The code includes these files, but they are not in the repo. Look for them in your original project folder and upload them to the repo's main folder:", "```"]
               for inc in sorted(missing):
                   note = ""
                   if inc.lower() in lower:
