@@ -37,7 +37,7 @@ jobs:
           if [ -f CMakeLists.txt ]; then
             mv -n CMakeLists.txt src/main/cpp/
           fi
-          for f in *.png *.flac *.shp *.dat *.json; do
+          for f in *.png *.jpg *.jpeg *.flac *.ogg *.wav *.shp *.dat *.json; do
             mv -n "$f" src/main/assets/
           done
           if [ -f AndroidManifest.xml ]; then
@@ -49,6 +49,50 @@ jobs:
             mkdir -p "$dir"
             mv -n "$f" "$dir/"
           done
+
+      - name: Create default AndroidManifest.xml and CMakeLists.txt if missing
+        run: |
+          if [ ! -f src/main/AndroidManifest.xml ]; then
+            cat > src/main/AndroidManifest.xml << 'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+              <application
+                  android:label="Floating Sandbox"
+                  android:hasCode="false"
+                  android:allowBackup="false">
+                  <activity
+                      android:name="android.app.NativeActivity"
+                      android:exported="true"
+                      android:screenOrientation="landscape"
+                      android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode"
+                      android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                      <meta-data android:name="android.app.lib_name" android:value="floatingsandbox" />
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          XML
+          fi
+          if [ ! -f src/main/cpp/CMakeLists.txt ]; then
+            cat > src/main/cpp/CMakeLists.txt << 'CMAKE'
+          cmake_minimum_required(VERSION 3.22.1)
+          project(floatingsandbox)
+
+          set(APP_GLUE_DIR ${ANDROID_NDK}/sources/android/native_app_glue)
+          add_library(native_app_glue STATIC ${APP_GLUE_DIR}/android_native_app_glue.c)
+          target_include_directories(native_app_glue PUBLIC ${APP_GLUE_DIR})
+
+          file(GLOB GAME_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
+          add_library(floatingsandbox SHARED ${GAME_SOURCES})
+          target_include_directories(floatingsandbox PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+          set_target_properties(floatingsandbox PROPERTIES LINK_FLAGS "-u ANativeActivity_onCreate")
+          target_link_libraries(floatingsandbox native_app_glue android log EGL GLESv3 OpenSLES aaudio)
+          CMAKE
+          fi
 
       - name: Check project files
         run: |
