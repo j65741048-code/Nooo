@@ -32,6 +32,25 @@ jobs:
         with:
           gradle-version: 8.7
 
+      - name: Check project files
+        run: |
+          if [ ! -f src/main/AndroidManifest.xml ] || [ ! -f src/main/cpp/CMakeLists.txt ]; then
+            {
+              echo "## Project files are missing"
+              echo "build.gradle expects these files next to it in the repo:"
+              echo '```'
+              echo "src/main/AndroidManifest.xml -> $([ -f src/main/AndroidManifest.xml ] && echo found || echo MISSING)"
+              echo "src/main/cpp/CMakeLists.txt  -> $([ -f src/main/cpp/CMakeLists.txt ] && echo found || echo MISSING)"
+              echo '```'
+              echo "Files actually in the repo:"
+              echo '```'
+              find . -type f -not -path './.git/*' | sort | head -n 200
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::App source files are missing from the repo. See the Summary page."
+            exit 1
+          fi
+
       - name: Build release APK
         run: |
           set -o pipefail
@@ -57,13 +76,11 @@ jobs:
       - name: Show log on failure
         if: failure()
         run: |
-          {
-            echo "## Build failed - last 200 lines of the log"
-            echo '```'
-            if [ -f build.log ]; then
+          if [ -f build.log ]; then
+            {
+              echo "## Build failed - last 200 lines of the log"
+              echo '```'
               tail -n 200 build.log
-            else
-              echo "Build did not start. Open the failed step above."
-            fi
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
