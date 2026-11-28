@@ -116,6 +116,44 @@ jobs:
             exit 1
           fi
 
+      - name: Check for missing header files
+        run: |
+          python3 - << 'PY'
+          import os, re, sys
+          root = "src/main/cpp"
+          exts = (".cpp", ".cc", ".c", ".h", ".hpp")
+          inc_re = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.M)
+          all_paths = []
+          for dp, dn, fn in os.walk(root):
+              for f in fn:
+                  all_paths.append(os.path.relpath(os.path.join(dp, f), root))
+          lower = {p.lower(): p for p in all_paths}
+          missing = {}
+          for dp, dn, fn in os.walk(root):
+              for f in fn:
+                  if not f.endswith(exts):
+                      continue
+                  text = open(os.path.join(dp, f), errors="ignore").read()
+                  for inc in inc_re.findall(text):
+                      if os.path.exists(os.path.join(dp, inc)) or os.path.exists(os.path.join(root, inc)):
+                          continue
+                      missing.setdefault(inc, set()).add(f)
+          if missing:
+              lines = ["## Missing header files", "The code includes these files, but they are not in the repo. Upload them to the repo's main folder:", "```"]
+              for inc in sorted(missing):
+                  note = ""
+                  if inc.lower() in lower:
+                      note = " (a file with different capital letters exists: " + lower[inc.lower()] + ")"
+                  users = sorted(missing[inc])
+                  shown = ", ".join(users[:4]) + (" ..." if len(users) > 4 else "")
+                  lines.append(inc + note + "  <- needed by " + shown)
+              lines.append("```")
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+                  out.write("\n".join(lines) + "\n")
+              print("::error::" + str(len(missing)) + " header file(s) are missing from the repo. See the Summary page.")
+              sys.exit(1)
+          PY
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
