@@ -27,29 +27,55 @@ jobs:
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
           "$SDKM" "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" || true
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.7
+      - name: Arrange flat files into the Android folder layout
+        run: |
+          shopt -s nullglob
+          mkdir -p src/main/cpp src/main/assets
+          for f in *.cpp *.cc *.c *.h *.hpp; do
+            mv -n "$f" src/main/cpp/
+          done
+          if [ -f CMakeLists.txt ]; then
+            mv -n CMakeLists.txt src/main/cpp/
+          fi
+          for f in *.png *.flac *.shp *.dat *.json; do
+            mv -n "$f" src/main/assets/
+          done
+          if [ -f AndroidManifest.xml ]; then
+            mv -n AndroidManifest.xml src/main/
+          fi
+          for f in *.java *.kt; do
+            pkg=$(sed -n 's/^package[[:space:]]\+\([A-Za-z0-9_.]*\).*/\1/p' "$f" | head -n 1)
+            dir="src/main/java/$(echo "$pkg" | tr . /)"
+            mkdir -p "$dir"
+            mv -n "$f" "$dir/"
+          done
 
       - name: Check project files
         run: |
           if [ ! -f src/main/AndroidManifest.xml ] || [ ! -f src/main/cpp/CMakeLists.txt ]; then
             {
               echo "## Project files are missing"
-              echo "build.gradle expects these files next to it in the repo:"
+              echo "Upload these to the repo (same place as build.gradle):"
               echo '```'
-              echo "src/main/AndroidManifest.xml -> $([ -f src/main/AndroidManifest.xml ] && echo found || echo MISSING)"
-              echo "src/main/cpp/CMakeLists.txt  -> $([ -f src/main/cpp/CMakeLists.txt ] && echo found || echo MISSING)"
+              echo "AndroidManifest.xml -> $([ -f src/main/AndroidManifest.xml ] && echo found || echo MISSING)"
+              echo "CMakeLists.txt      -> $([ -f src/main/cpp/CMakeLists.txt ] && echo found || echo MISSING)"
               echo '```'
-              echo "Files actually in the repo:"
+              echo "Code files found: $(find src/main/cpp -type f 2>/dev/null | wc -l)"
+              echo "Asset files found: $(find src/main/assets -type f 2>/dev/null | wc -l)"
+              echo "Java/Kotlin files found: $(find src/main/java -type f 2>/dev/null | wc -l)"
+              echo "Other files in the repo:"
               echo '```'
-              find . -type f -not -path './.git/*' | sort | head -n 200
+              find . -type f -not -path './.git/*' -not -path './src/main/cpp/*' -not -path './src/main/assets/*' | sort | head -n 100
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error::App source files are missing from the repo. See the Summary page."
+            echo "::error::AndroidManifest.xml or CMakeLists.txt is missing. See the Summary page."
             exit 1
           fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
 
       - name: Build release APK
         run: |
